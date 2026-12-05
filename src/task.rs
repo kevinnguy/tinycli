@@ -58,6 +58,10 @@ impl Default for GenParams {
 pub struct TaskInput {
     pub workdir: PathBuf,
     pub dry_run: bool,
+    /// Skip the confirm prompt entirely. Only meaningful with `dry_run`:
+    /// the proposal is printed and nothing is committed. Lets scripts
+    /// and benchmarks drive a task without a terminal.
+    pub no_confirm: bool,
     pub show_diff: bool,
     pub debug: bool,
     pub reasoning: bool,

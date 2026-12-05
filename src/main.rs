@@ -56,6 +56,11 @@ enum Command {
         /// Show the proposal without committing anything.
         #[arg(long)]
         dry_run: bool,
+        /// Print the proposal without asking to confirm. Requires
+        /// --dry-run; exists so scripts and benchmarks can run the
+        /// task without a terminal.
+        #[arg(long)]
+        no_confirm: bool,
         /// Print the processed diff sent to the model.
         #[arg(long)]
         diff: bool,
@@ -142,10 +147,11 @@ fn main() -> ExitCode {
         Command::Tasks => cmd_tasks(),
         Command::Commit {
             dry_run,
+            no_confirm,
             diff,
             debug,
             reasoning,
-        } => cmd_commit(dry_run, diff, debug, reasoning),
+        } => cmd_commit(dry_run, no_confirm, diff, debug, reasoning),
         Command::Prompt { json } => cmd_prompt(json),
         Command::Grammar {
             file,
@@ -230,14 +236,19 @@ fn cmd_tasks() -> anyhow::Result<ExitCode> {
 
 fn cmd_commit(
     dry_run: bool,
+    no_confirm: bool,
     show_diff: bool,
     debug: bool,
     reasoning: bool,
 ) -> anyhow::Result<ExitCode> {
+    if no_confirm && !dry_run {
+        anyhow::bail!("--no-confirm requires --dry-run (it never commits without asking)");
+    }
     let task = tasks::commit::CommitTask;
     let input = task::TaskInput {
         workdir: std::env::current_dir()?,
         dry_run,
+        no_confirm,
         show_diff,
         debug,
         reasoning,
@@ -290,6 +301,7 @@ fn cmd_grammar(file: Option<PathBuf>, diff: bool, _in_place: bool) -> anyhow::Re
     let input = task::TaskInput {
         workdir: std::env::current_dir()?,
         dry_run: false,
+        no_confirm: false,
         show_diff: diff,
         debug: false,
         reasoning: false,
@@ -391,26 +403,29 @@ fn run_task(task: &dyn task::Task, input: task::TaskInput) -> anyhow::Result<Exi
     };
     let latency_ms = start.elapsed().as_millis() as u64;
 
-    // Confirm / edit / regenerate / cancel loop.
+    // Confirm / edit / regenerate / cancel loop. Skipped entirely with
+    // --no-confirm: the proposal is printed (dry run) without a prompt.
     let mut output = task.parse(&raw);
     let mut accepted = false;
     let mut edit = false;
-    loop {
-        match ui::confirm(task.confirm_label(), &output)? {
-            ui::Action::Accept => {
-                accepted = true;
-                break;
+    if !input.no_confirm {
+        loop {
+            match ui::confirm(task.confirm_label(), &output)? {
+                ui::Action::Accept => {
+                    accepted = true;
+                    break;
+                }
+                ui::Action::Edit => {
+                    accepted = true;
+                    edit = true;
+                    break;
+                }
+                ui::Action::Regenerate => {
+                    let raw = generate_with_reasoning(&socket, &prepared, input.reasoning)?;
+                    output = task.parse(&raw);
+                }
+                ui::Action::Cancel => break,
             }
-            ui::Action::Edit => {
-                accepted = true;
-                edit = true;
-                break;
-            }
-            ui::Action::Regenerate => {
-                let raw = generate_with_reasoning(&socket, &prepared, input.reasoning)?;
-                output = task.parse(&raw);
-            }
-            ui::Action::Cancel => break,
         }
     }
 

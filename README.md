@@ -76,6 +76,7 @@ Then, in a git repo with staged changes:
 ```sh
 tinycli commit              # generate, confirm, commit
 tinycli commit --dry-run    # show the proposal, change nothing
+tinycli commit --dry-run --no-confirm  # print the proposal without asking
 tinycli commit --diff       # also print the processed diff sent to the model
 tinycli commit --reasoning  # also print the model's reasoning (thinking models)
 tinycli commit --debug      # verbose llama.cpp logging
@@ -103,6 +104,13 @@ not, latency, model file, context size, sampling params, prompt template.
 Models are swappable: any GGUF file up to 2 GB, via `tinycli init --model`
 or `tinycli model use`. No network is used at inference time — the diff
 never leaves the machine.
+
+## Benchmark
+
+`bench/commit_bench.py` replays real commits from a public repo (default:
+ripgrep) through tinycli and Locommit and compares the generated messages
+with the actual ones on accuracy (ROUGE/BLEU/type match) and speed. See
+[bench/README.md](bench/README.md). Run it with `just bench`.
 
 ## License
 

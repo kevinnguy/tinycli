@@ -53,6 +53,10 @@ commit *args:
 stop:
     cargo run --release -- serve stop
 
+# Benchmark the commit task against Locommit (see bench/README.md)
+bench *args:
+    python3 bench/commit_bench.py {{args}}
+
 # Remove build artifacts
 clean:
     cargo clean

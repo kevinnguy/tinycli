@@ -1,0 +1,73 @@
+# Commit benchmark: tinycli vs Locommit
+
+`commit_bench.py` replays real commits from a popular public repo through
+both tools and compares the generated message with the actual commit
+message — on accuracy (similarity) and speed (generation latency).
+
+## What it measures
+
+- **Accuracy** — similarity between the generated message and the actual
+  commit message: ROUGE-1 F1, ROUGE-L F1, BLEU-4, and whether the
+  Conventional Commits type (feat/fix/…) matches. ROUGE is the headline
+  metric; BLEU-4 is usually near 0 for short messages and is reported for
+  completeness.
+- **Speed** — wall-clock generation latency per commit (mean, median, p90),
+  excluding model load: each tool gets one unscored warm-up run first.
+
+## How to read the results
+
+The actual commit message is a **reference, not ground truth**. A good
+generated message can score low while differing from the author's wording,
+and the repo's own conventions (terse vs descriptive, Conventional
+Commits or not) favor whichever tool's style happens to match. The fair
+comparison is the **delta between tinycli and Locommit** on identical
+inputs — same staged diff, same model (Qwen3-0.6B-Q8_0), same sampling
+temperature 1 — not the absolute scores.
+
+Each tool runs once per commit at temperature 1, so single-commit scores
+are noisy. Trust the means over the whole sample, not any one row. Empty
+generations (the model sometimes spends its whole token budget thinking
+and emits nothing) count as failures with a score of 0.
+
+## Running it
+
+Prerequisites:
+
+- tinycli built: `just build` (or `cargo build --release`)
+- `locommit` on PATH — macOS: `brew install veekaybee/tap/locommit`;
+  Linux: a binary from
+  [veekaybee/locommit-releases](https://github.com/veekaybee/locommit-releases)
+- git, Python 3.8+ (stdlib only, no dependencies)
+- Both tools download/cache the ~639 MB model on first run; after that
+  the model stays cached and later runs are faster
+
+```sh
+just bench                                  # ripgrep, 20 commits
+just bench -- --count 10                    # quicker run
+just bench -- --repo https://github.com/sharkdp/fd --count 15
+just bench -- --skip-locommit               # tinycli only
+python3 bench/commit_bench.py --self-test   # no model, no network
+```
+
+A run of 20 commits takes roughly 15–40 minutes depending on the
+machine (each generation is 10–60 s on CPU). The test repo is cloned
+once into `~/.cache/tinycli/bench/<name>` and reused; delete it to
+re-clone. Results land in `bench/results/<timestamp>/`:
+`results.json` (full rows), `results.csv`, and `summary.md` (tables plus
+this methodology).
+
+## How it works
+
+1. Clone the test repo (shallow, depth 250) and walk recent history for
+   small, text-only, non-merge commits with a non-empty message.
+   Commits whose diff is over `--max-diff-tokens` (default 6000, chars/4)
+   or contains binary files are skipped.
+2. For each sampled commit: check out the parent, stage exactly that
+   commit's diff (`git diff parent commit | git apply --cached`), then
+   run each tool on the same staged state.
+3. tinycli runs as `commit --dry-run --no-confirm` (non-interactive by
+   design); Locommit runs with `n` piped to its `[y/N]` prompt. Each
+   tool's message is read from its own eval log
+   (`TINYCLI_EVAL_LOG` / `LOCOMMIT_EVAL_LOG`), with stdout as fallback.
+4. Score, aggregate, and write the outputs. The clone is left on the
+   ref it started on.

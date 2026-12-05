@@ -2,6 +2,11 @@
 
 Status: v1 implemented — platform + commit task built and end-to-end tested (2026-12-05).
 
+tinycli-only additions (not Locommit parity, added for scripting and
+benchmarking): `commit --dry-run --no-confirm` prints the proposal
+without asking to confirm; it requires `--dry-run` and never commits
+without asking. See `bench/commit_bench.py`, which uses it.
+
 ## Goal
 
 Replicate [Locommit](https://locommit.com) as closely as possible, in
