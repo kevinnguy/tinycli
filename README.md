@@ -25,11 +25,31 @@ is a stub that reports "not yet implemented". The full plan is in
 
 ## Build
 
-Prerequisites: Rust (via [rustup](https://rustup.rs)) and a C++ toolchain
-(`cmake`, a C++ compiler). The `llama-cpp-sys-2` dependency builds
-llama.cpp from source and generates bindings with bindgen, which needs
-libclang (e.g. `libclang-dev` on Debian/Ubuntu; on macOS, `brew install
-llvm` and point `LIBCLANG_PATH` at it).
+### Prerequisites
+
+- Rust, via [rustup](https://rustup.rs)
+- A C++ toolchain: `cmake` and a C++ compiler
+- libclang, for bindgen — the `llama-cpp-sys-2` dependency builds llama.cpp
+  from source and generates bindings at build time, and it will not compile
+  without it
+
+macOS (Homebrew):
+
+```sh
+brew install llvm cmake
+export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
+```
+
+Set `LIBCLANG_PATH` in the same shell you build from (or add it to your
+shell profile).
+
+Debian/Ubuntu:
+
+```sh
+sudo apt install libclang-dev cmake g++
+```
+
+Then:
 
 ```sh
 cargo build --release
