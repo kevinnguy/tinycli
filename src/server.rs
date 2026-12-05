@@ -124,9 +124,8 @@ pub fn run_server() -> Result<ExitCode> {
         eprintln!("tinycli: server already running (pid {pid})");
         return Ok(ExitCode::FAILURE);
     }
-    let model_path = model::active_model_path()?.ok_or_else(|| {
-        anyhow::anyhow!("no model configured — run `tinycli init` first")
-    })?;
+    let model_path = model::active_model_path()?
+        .ok_or_else(|| anyhow::anyhow!("no model configured — run `tinycli init` first"))?;
     if !model_path.exists() {
         anyhow::bail!(
             "configured model is missing: {} — run `tinycli init`",
@@ -140,16 +139,15 @@ pub fn run_server() -> Result<ExitCode> {
 
     eprintln!("tinycli: loading model {} …", model_path.display());
     let loaded = LoadedModel::load(&model_path)?;
-    eprintln!("tinycli: model loaded, listening on {}", socket_path().display());
+    eprintln!(
+        "tinycli: model loaded, listening on {}",
+        socket_path().display()
+    );
 
     std::fs::create_dir_all(model::cache_dir())?;
     let _ = std::fs::remove_file(socket_path());
-    let listener = UnixListener::bind(socket_path()).with_context(|| {
-        format!(
-            "cannot bind socket at {}",
-            socket_path().display()
-        )
-    })?;
+    let listener = UnixListener::bind(socket_path())
+        .with_context(|| format!("cannot bind socket at {}", socket_path().display()))?;
     listener.set_nonblocking(true)?;
     std::fs::write(pid_path(), std::process::id().to_string())?;
 

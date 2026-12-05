@@ -144,7 +144,10 @@ fn resolve_spec(spec: &str) -> Result<Resolved> {
         anyhow::bail!("empty model spec");
     }
     // Alias for the default.
-    if matches!(spec, "default" | "Qwen3-0.6B" | "qwen3-0.6b" | "Qwen3-0.6B-Q8_0") {
+    if matches!(
+        spec,
+        "default" | "Qwen3-0.6B" | "qwen3-0.6b" | "Qwen3-0.6B-Q8_0"
+    ) {
         return Ok(Resolved::Remote {
             repo: DEFAULT_MODEL_REPO.to_string(),
             file: DEFAULT_MODEL_FILE.to_string(),
@@ -216,7 +219,10 @@ fn ollama_lookup(name: &str) -> Result<Option<PathBuf>> {
         .cloned()
         .unwrap_or_default();
     for layer in layers {
-        let media = layer.get("mediaType").and_then(|m| m.as_str()).unwrap_or("");
+        let media = layer
+            .get("mediaType")
+            .and_then(|m| m.as_str())
+            .unwrap_or("");
         let digest = layer.get("digest").and_then(|d| d.as_str()).unwrap_or("");
         if media == "application/vnd.ollama.image.model" {
             if let Some(hex) = digest.strip_prefix("sha256:") {
@@ -303,10 +309,7 @@ fn download_hf(repo: &str, file: &str) -> Result<PathBuf> {
     }
     let total = resp.content_length().or(meta.size).unwrap_or(0);
     if total > MAX_MODEL_BYTES {
-        anyhow::bail!(
-            "model is {} MB, over the 2 GB cap",
-            total / (1024 * 1024)
-        );
+        anyhow::bail!("model is {} MB, over the 2 GB cap", total / (1024 * 1024));
     }
     let pb = indicatif::ProgressBar::new(total);
     pb.set_style(
@@ -345,7 +348,9 @@ fn download_hf(repo: &str, file: &str) -> Result<PathBuf> {
     if let Some(expected) = meta.size {
         if size != expected {
             let _ = std::fs::remove_file(&tmp);
-            anyhow::bail!("downloaded size {size} != published size {expected}; removed partial file");
+            anyhow::bail!(
+                "downloaded size {size} != published size {expected}; removed partial file"
+            );
         }
     }
     if let Some(expected) = &meta.sha256 {

@@ -32,6 +32,8 @@ is a stub that reports "not yet implemented". The full plan is in
 - libclang, for bindgen — the `llama-cpp-sys-2` dependency builds llama.cpp
   from source and generates bindings at build time, and it will not compile
   without it
+- `just` (optional) for the task shortcuts in `justfile` — `brew install
+  just` on macOS, `cargo install just` elsewhere
 
 macOS (Homebrew):
 

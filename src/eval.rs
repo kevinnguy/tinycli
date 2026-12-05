@@ -23,7 +23,11 @@ pub fn log_turn(
 ) {
     let path = std::env::var("TINYCLI_EVAL_LOG")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default().join("tinycli-eval.jsonl"));
+        .unwrap_or_else(|_| {
+            std::env::current_dir()
+                .unwrap_or_default()
+                .join("tinycli-eval.jsonl")
+        });
 
     let mut record = serde_json::json!({
         "schema": 1,
@@ -41,15 +45,17 @@ pub fn log_turn(
         "top_p": crate::task::round4f(params.top_p),
         "prompt_template": prompt_template,
     });
-    if let (Some(obj), serde_json::Value::Object(meta)) =
-        (record.as_object_mut(), task_meta)
-    {
+    if let (Some(obj), serde_json::Value::Object(meta)) = (record.as_object_mut(), task_meta) {
         for (k, v) in meta {
             obj.insert(k, v);
         }
     }
 
-    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    match std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
         Ok(mut f) => {
             if let Err(e) = writeln!(f, "{}", serde_json::to_string(&record).unwrap_or_default()) {
                 eprintln!("tinycli: could not write eval log: {e}");

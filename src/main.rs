@@ -21,7 +21,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(name = "tinycli", version, about = "A tiny local-inference CLI. Small models, local tasks.")]
+#[command(
+    name = "tinycli",
+    version,
+    about = "A tiny local-inference CLI. Small models, local tasks."
+)]
 struct Cli {
     /// Print model location and server status, then exit.
     #[arg(short = 'i', long = "info")]
@@ -129,31 +133,29 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
 
-    let result: anyhow::Result<ExitCode> = (|| {
-        match command {
-            Command::Init { model } => cmd_init(model),
-            Command::Serve { action } => match action {
-                None => server::run_server(),
-                Some(ServeAction::Stop) => cmd_serve_stop(),
-            },
-            Command::Tasks => cmd_tasks(),
-            Command::Commit {
-                dry_run,
-                diff,
-                debug,
-                reasoning,
-            } => cmd_commit(dry_run, diff, debug, reasoning),
-            Command::Prompt { json } => cmd_prompt(json),
-            Command::Grammar {
-                file,
-                diff,
-                in_place,
-            } => cmd_grammar(file, diff, in_place),
-            Command::Model { action } => match action {
-                ModelAction::List => cmd_model_list(),
-                ModelAction::Use { name } => cmd_model_use(name),
-            },
-        }
+    let result: anyhow::Result<ExitCode> = (|| match command {
+        Command::Init { model } => cmd_init(model),
+        Command::Serve { action } => match action {
+            None => server::run_server(),
+            Some(ServeAction::Stop) => cmd_serve_stop(),
+        },
+        Command::Tasks => cmd_tasks(),
+        Command::Commit {
+            dry_run,
+            diff,
+            debug,
+            reasoning,
+        } => cmd_commit(dry_run, diff, debug, reasoning),
+        Command::Prompt { json } => cmd_prompt(json),
+        Command::Grammar {
+            file,
+            diff,
+            in_place,
+        } => cmd_grammar(file, diff, in_place),
+        Command::Model { action } => match action {
+            ModelAction::List => cmd_model_list(),
+            ModelAction::Use { name } => cmd_model_use(name),
+        },
     })();
 
     match result {
@@ -269,18 +271,11 @@ fn cmd_prompt(json: bool) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn cmd_grammar(
-    file: Option<PathBuf>,
-    diff: bool,
-    _in_place: bool,
-) -> anyhow::Result<ExitCode> {
+fn cmd_grammar(file: Option<PathBuf>, diff: bool, _in_place: bool) -> anyhow::Result<ExitCode> {
     // Read piped stdin when no file is given. Only read when bytes are
     // already waiting: an open-but-empty stdin (a held-open pipe) would
     // otherwise block forever waiting for EOF.
-    let stdin_text = if file.is_none()
-        && !std::io::stdin().is_terminal()
-        && stdin_has_data()
-    {
+    let stdin_text = if file.is_none() && !std::io::stdin().is_terminal() && stdin_has_data() {
         let mut s = String::new();
         std::io::stdin().read_to_string(&mut s)?;
         if s.trim().is_empty() {
@@ -317,13 +312,7 @@ fn cmd_model_list() -> anyhow::Result<ExitCode> {
             Some(a) if a == &m.path => " (active)",
             _ => "",
         };
-        writeln!(
-            out,
-            "{}{}  {} MB",
-            m.name,
-            marker,
-            m.size / (1024 * 1024)
-        )?;
+        writeln!(out, "{}{}  {} MB", m.name, marker, m.size / (1024 * 1024))?;
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -349,7 +338,9 @@ fn generate_with_reasoning(
                 eprintln!("--- model reasoning ---\n{thinking}\n--- end reasoning ---");
             }
             (None, _) => {
-                eprintln!("tinycli: --reasoning set but the model output contains no reasoning block");
+                eprintln!(
+                    "tinycli: --reasoning set but the model output contains no reasoning block"
+                );
             }
         }
     }
