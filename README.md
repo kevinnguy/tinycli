@@ -18,7 +18,9 @@ it.
 
 Design sketch only — nothing is built yet. The full plan, including the
 architecture, the comparison against Locommit, and the open decisions, is
-in [PLAN.md](PLAN.md).
+in [PLAN.md](PLAN.md). The first task — commit messages, a close
+replication of Locommit — has its own plan in
+[tasks/commit.md](tasks/commit.md).
 
 ## License
 
