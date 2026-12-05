@@ -16,11 +16,71 @@ it.
 
 ## Status
 
-Design sketch only — nothing is built yet. The full plan, including the
-architecture, the comparison against Locommit, and the open decisions, is
-in [PLAN.md](PLAN.md). The first task — commit messages, a close
-replication of Locommit — has its own plan in
+v1 is implemented: the platform (model server over a Unix socket,
+swappable GGUF models, task trait, eval logging) plus the commit task, a
+close replication of Locommit. The grammar task exists in the registry but
+is a stub that reports "not yet implemented". The full plan is in
+[PLAN.md](PLAN.md); the commit task's plan is in
 [tasks/commit.md](tasks/commit.md).
+
+## Build
+
+Prerequisites: Rust (via [rustup](https://rustup.rs)) and a C++ toolchain
+(`cmake`, a C++ compiler). The `llama-cpp-sys-2` dependency builds
+llama.cpp from source and generates bindings with bindgen, which needs
+libclang (e.g. `libclang-dev` on Debian/Ubuntu; on macOS, `brew install
+llvm` and point `LIBCLANG_PATH` at it).
+
+```sh
+cargo build --release
+```
+
+The first build compiles llama.cpp and takes a while (order of 10–15
+minutes on a small machine); later builds are incremental. The binary is
+at `target/release/tinycli`.
+
+## Usage
+
+First run downloads the default model (Qwen3-0.6B-Q8_0, ~639 MB) from
+Hugging Face, verifies its size and SHA-256, caches it, and smoke-tests
+it:
+
+```sh
+tinycli init
+```
+
+Then, in a git repo with staged changes:
+
+```sh
+tinycli commit              # generate, confirm, commit
+tinycli commit --dry-run    # show the proposal, change nothing
+tinycli commit --diff       # also print the processed diff sent to the model
+tinycli commit --reasoning  # also print the model's reasoning (thinking models)
+tinycli commit --debug      # verbose llama.cpp logging
+```
+
+The model server starts implicitly on first use and stays running in the
+background, so later runs don't reload the model. Other commands:
+
+```sh
+tinycli -info               # model location and server status
+tinycli tasks               # list available tasks
+tinycli prompt [--json]     # print the commit prompt template (no model call)
+tinycli model list          # cached models, and which one is active
+tinycli model use <name>    # switch the active model (path, HF id, or name)
+tinycli serve               # run the model server in the foreground
+tinycli serve stop          # stop the background server
+tinycli grammar <file>      # not yet implemented (stub)
+```
+
+Every task turn appends one JSON object to `tinycli-eval.jsonl` in the
+current directory (overridable with `TINYCLI_EVAL_LOG`): files changed,
+lines added/removed, diff tokens, message, accepted or not, truncated or
+not, latency, model file, context size, sampling params, prompt template.
+
+Models are swappable: any GGUF file up to 2 GB, via `tinycli init --model`
+or `tinycli model use`. No network is used at inference time — the diff
+never leaves the machine.
 
 ## License
 

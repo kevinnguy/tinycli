@@ -1,6 +1,6 @@
 # Task 1: Commit messages — Locommit replication
 
-Status: plan only — nothing built yet.
+Status: v1 implemented — platform + commit task built and end-to-end tested (2026-12-05).
 
 ## Goal
 

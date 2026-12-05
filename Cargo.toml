@@ -1,0 +1,31 @@
+[package]
+name = "tinycli"
+version = "0.1.0"
+edition = "2021"
+description = "A general local-inference CLI: a small model server plus pluggable tasks. Commit messages first; grammar checker second."
+license = "MIT"
+repository = "https://github.com/kevinnguy/tinycli"
+
+[[bin]]
+name = "tinycli"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# native-tls (not rustls): uses the OS trust store, so downloads work
+# behind corporate proxies / MITM CAs installed by IT. rustls with its
+# bundled Mozilla roots rejects those.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls", "json"] }
+sha2 = "0.10"
+dirs = "6"
+indicatif = "0.17"
+signal-hook = "0.3"
+libc = "0.2"
+llama-cpp-2 = "0.1"
+
+[profile.release]
+lto = false
+codegen-units = 1
