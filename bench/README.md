@@ -67,6 +67,45 @@ just bench -- --skip-locommit               # tinycli only
 python3 bench/commit_bench.py --self-test   # no model, no network
 ```
 
+### Comparing models, not just tools
+
+`--model` runs tinycli on a different model for the whole run:
+
+```sh
+just bench -- --model Qwen/Qwen3-1.7B-GGUF/Qwen3-1.7B-Q8_0.gguf --count 10
+```
+
+Qwen3-1.7B-Q8_0 (~1.8 GB, verified on Hugging Face) is the candidate:
+it fits the 2 GB cap and is the planned next model to try after 0.6B.
+Locommit has no model switching, so it always runs its default
+Qwen3-0.6B — a `--model` run compares tinycli@1.7B vs locommit@0.6B.
+It answers "does a bigger model write better messages", not "which tool
+is better". The model is recorded per row and in the summary header.
+
+Note: `--model` runs `tinycli init --model <spec>` once first, which
+downloads the model if needed and changes tinycli's active model.
+Switch back afterwards with
+`tinycli model use Qwen/Qwen3-0.6B-GGUF/Qwen3-0.6B-Q8_0.gguf`.
+
+Qwen4 and "Inky" were suggested in the Locommit thread but are not
+candidates: Qwen4 is a 35B MoE model (GGUF quants are 18–37 GB, far over
+the 2 GB cap), and "Inky" is an inference engine for Thinking Machines'
+Inkling 2 Mini on Apple M5 Macs, not a GGUF model tinycli can load.
+
+### The critic experiment
+
+`--critic` adds a third tool, `tinycli+critic`, scored the same way:
+
+```sh
+just bench -- --critic --count 10
+```
+
+Each tinycli+critic run does 2–3 generations (message, critique, maybe
+a rewrite), so expect higher latency. Compare its scores against plain
+tinycli on the same commits — that is the experiment. The summary notes
+how often the critic objected and a rewrite happened; per-row verdicts
+are in the `critic_verdict` / `regenerated` columns.
+
 A run of 20 commits takes roughly 15–40 minutes depending on the
 machine (each generation is 10–60 s on CPU). The test repo is cloned
 once into `~/.cache/tinycli/bench/<name>` and reused; delete it to

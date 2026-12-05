@@ -62,6 +62,10 @@ pub struct TaskInput {
     /// the proposal is printed and nothing is committed. Lets scripts
     /// and benchmarks drive a task without a terminal.
     pub no_confirm: bool,
+    /// Run the task's critic pass (if it has one) after the first
+    /// generation: the model argues against its own output, and a
+    /// FLAWED verdict triggers one regeneration. Off by default.
+    pub critic: bool,
     pub show_diff: bool,
     pub debug: bool,
     pub reasoning: bool,
@@ -133,6 +137,53 @@ pub fn split_thinking(raw: &str) -> (Option<&str>, &str) {
     }
 }
 
+/// Verdict of a critic pass: the model's judgment on its own output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CritiqueVerdict {
+    Fine,
+    Flawed,
+}
+
+/// Parse a critic reply. The reply must start with a verdict line
+/// `VERDICT: FINE` or `VERDICT: FLAWED`; the rest is the objection.
+/// Returns the verdict and the objection text (empty when FINE).
+/// A missing or unparseable verdict line is treated as FINE: the critic
+/// is advisory, and a confused critic must never trigger a regeneration.
+pub fn parse_critique_verdict(text: &str) -> (CritiqueVerdict, String) {
+    let mut lines = text.lines().enumerate().peekable();
+    for (i, line) in lines.by_ref() {
+        let Some(rest) = line.trim().strip_prefix("VERDICT:") else {
+            continue;
+        };
+        let verdict_word = rest.trim().to_ascii_uppercase();
+        if verdict_word.starts_with("FLAWED") {
+            let objection: String = text
+                .lines()
+                .skip(i + 1)
+                .collect::<Vec<_>>()
+                .join(" ")
+                .trim()
+                .to_string();
+            // A bare FLAWED with no objection after it: use the whole
+            // reply (minus the verdict line) so the regeneration has
+            // something to work from.
+            let objection = if objection.is_empty() {
+                text.lines()
+                    .filter(|l| !l.trim().starts_with("VERDICT:"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .trim()
+                    .to_string()
+            } else {
+                objection
+            };
+            return (CritiqueVerdict::Flawed, objection);
+        }
+        return (CritiqueVerdict::Fine, String::new());
+    }
+    (CritiqueVerdict::Fine, String::new())
+}
+
 pub trait Task {
     fn name(&self) -> &'static str;
     fn description(&self) -> &'static str;
@@ -144,6 +195,12 @@ pub trait Task {
     /// is trimming; later tasks may parse structured output here.
     fn parse(&self, raw: &str) -> String {
         raw.trim().to_string()
+    }
+    /// System prompt for the critic pass: the model argues against its
+    /// own output before the user sees it. `None` (the default) means
+    /// the task has no critic and `--critic` is a no-op for it.
+    fn critic_system(&self) -> Option<&'static str> {
+        None
     }
     /// The question shown at the confirm step, e.g. "Commit with this message?"
     fn confirm_label(&self) -> &str;

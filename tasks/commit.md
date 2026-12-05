@@ -7,6 +7,13 @@ benchmarking): `commit --dry-run --no-confirm` prints the proposal
 without asking to confirm; it requires `--dry-run` and never commits
 without asking. See `bench/commit_bench.py`, which uses it.
 
+`commit --critic` is a tinycli-only experiment, explicitly not Locommit
+parity: after the first generation, the model is asked to argue against
+its own message (prompt in `prompts/critic.md`); a `FLAWED` verdict
+regenerates the message exactly once, with the objection as context.
+The eval log records `critic_used`, `critique_verdict` (`fine` /
+`flawed` / `none`), and `regenerated` for each commit turn.
+
 ## Goal
 
 Replicate [Locommit](https://locommit.com) as closely as possible, in
@@ -166,7 +173,10 @@ goal is closeness to Locommit:
 - **Graduated diff handling** — stripping context lines, dropping
   lockfiles/generated files, growing the context window, chunked
   summarization. Locommit truncates; so do we, for now. (This is also
-  Locommit's own stated eventual goal.)
+  Locommit's own stated eventual goal.) Design rule for when it is
+  built (from the Locommit Bluesky thread, 2026-12-05): keep
+  identifiers, numbers, and decisions verbatim *outside* the summary —
+  they get lost after a few summarization passes.
 - **Output validation + repair** — grammar/schema constraints, code
   re-validation, repair calls, deterministic fallback. Locommit trusts the
   output; so do we, for now. The eval log is what tells us whether this

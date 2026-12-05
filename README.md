@@ -77,6 +77,7 @@ Then, in a git repo with staged changes:
 tinycli commit              # generate, confirm, commit
 tinycli commit --dry-run    # show the proposal, change nothing
 tinycli commit --dry-run --no-confirm  # print the proposal without asking
+tinycli commit --critic     # ask the model to argue against its own message first
 tinycli commit --diff       # also print the processed diff sent to the model
 tinycli commit --reasoning  # also print the model's reasoning (thinking models)
 tinycli commit --debug      # verbose llama.cpp logging

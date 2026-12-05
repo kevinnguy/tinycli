@@ -18,6 +18,9 @@ Usage (from the tinycli repo root):
     just bench                          # defaults: ripgrep, 20 commits
     just bench -- --count 10            # fewer commits, quicker run
     just bench -- --repo https://github.com/sharkdp/fd --count 15
+    just bench -- --model Qwen/Qwen3-1.7B-GGUF/Qwen3-1.7B-Q8_0.gguf
+                                        # tinycli on the 1.7B model (locommit stays on 0.6B)
+    just bench -- --critic              # also run tinycli+critic as a third tool
     python3 bench/commit_bench.py --self-test   # no model, no network
 
 Prerequisites: tinycli built (`just build`), `locommit` on PATH
@@ -223,8 +226,9 @@ def reset_workdir(workdir):
 # --------------------------------------------------------------------------
 
 def read_eval_log(path):
-    """Last line of a tool's eval JSONL: (message, latency_ms, truncated,
-    diff_tokens). Missing/unparseable fields come back as None/False."""
+    """Last line of a tool's eval JSONL: message, latencies, model, and
+    (for tinycli critic turns) the critic fields. Missing/unparseable
+    fields come back as None/False."""
     try:
         with open(path, encoding="utf-8") as f:
             lines = [ln for ln in f if ln.strip()]
@@ -236,6 +240,9 @@ def read_eval_log(path):
             "latency_ms": obj.get("latency_ms", obj.get("latency")),
             "truncated": bool(obj.get("truncated", False)),
             "diff_tokens": obj.get("diff_tokens"),
+            "model_file": obj.get("model_file", obj.get("model")),
+            "critic_verdict": obj.get("critique_verdict"),
+            "regenerated": obj.get("regenerated"),
         }
     except (OSError, ValueError):
         return None
@@ -243,7 +250,8 @@ def read_eval_log(path):
 
 class ToolResult:
     def __init__(self, message="", wall_ms=0, server_ms=None, truncated=False,
-                 diff_tokens=None, failed=False, error=""):
+                 diff_tokens=None, failed=False, error="", model=None,
+                 critic_verdict=None, regenerated=None):
         self.message = message
         self.wall_ms = wall_ms
         self.server_ms = server_ms
@@ -251,24 +259,30 @@ class ToolResult:
         self.diff_tokens = diff_tokens
         self.failed = failed
         self.error = error
+        self.model = model
+        self.critic_verdict = critic_verdict
+        self.regenerated = regenerated
 
 
-def run_tinycli(tinycli_bin, workdir, eval_log, timeout):
-    """tinycli commit --dry-run --no-confirm: non-interactive by design."""
+def run_tinycli(tinycli_bin, workdir, eval_log, timeout, critic=False):
+    """tinycli commit --dry-run --no-confirm: non-interactive by design.
+    With critic=True, also passes --critic (self-critique experiment)."""
     start = time.monotonic()
+    cmd = [tinycli_bin, "commit", "--dry-run", "--no-confirm"]
+    if critic:
+        cmd.append("--critic")
     try:
         env = dict(os.environ, TINYCLI_EVAL_LOG=eval_log)
         p = subprocess.run(
-            [tinycli_bin, "commit", "--dry-run", "--no-confirm"],
-            cwd=workdir, stdin=subprocess.DEVNULL, capture_output=True,
+            cmd, cwd=workdir, stdin=subprocess.DEVNULL, capture_output=True,
             text=True, timeout=timeout, env=env,
         )
     except subprocess.TimeoutExpired:
         return ToolResult(wall_ms=int((time.monotonic() - start) * 1000),
                           failed=True, error=f"timed out after {timeout}s")
     wall_ms = int((time.monotonic() - start) * 1000)
-    entry = read_eval_log(eval_log)
-    message = (entry or {}).get("message")
+    entry = read_eval_log(eval_log) or {}
+    message = entry.get("message")
     if message is None:
         message = p.stdout.strip()
     if p.returncode != 0:
@@ -276,9 +290,12 @@ def run_tinycli(tinycli_bin, workdir, eval_log, timeout):
                           error=(p.stderr.strip() or p.stdout.strip())[:500])
     return ToolResult(
         message=message or "", wall_ms=wall_ms,
-        server_ms=(entry or {}).get("latency_ms"),
-        truncated=(entry or {}).get("truncated", False),
-        diff_tokens=(entry or {}).get("diff_tokens"),
+        server_ms=entry.get("latency_ms"),
+        truncated=entry.get("truncated", False),
+        diff_tokens=entry.get("diff_tokens"),
+        model=entry.get("model_file"),
+        critic_verdict=entry.get("critic_verdict"),
+        regenerated=entry.get("regenerated"),
     )
 
 
@@ -313,6 +330,8 @@ def run_locommit(locommit_bin, workdir, eval_log, timeout):
         server_ms=(entry or {}).get("latency_ms"),
         truncated=(entry or {}).get("truncated", False),
         diff_tokens=(entry or {}).get("diff_tokens"),
+        # Locommit has no model switching: it always runs its default.
+        model=(entry or {}).get("model_file") or "Qwen3-0.6B-Q8_0 (locommit default)",
     )
 
 
@@ -338,6 +357,9 @@ def score_row(commit, tool, result):
         "empty": gen.strip() == "",
         "failed": result.failed,
         "error": result.error,
+        "model": result.model,
+        "critic_verdict": result.critic_verdict,
+        "regenerated": result.regenerated,
         "latency_wall_ms": result.wall_ms,
         "latency_server_ms": result.server_ms,
         "truncated": result.truncated,
@@ -368,7 +390,7 @@ def summarize(rows, tool):
     }
 
 
-def write_outputs(outdir, rows, summaries, repo, count, notes):
+def write_outputs(outdir, rows, summaries, repo, count, notes, model_label=None):
     outdir.mkdir(parents=True, exist_ok=True)
     with open(outdir / "results.json", "w", encoding="utf-8") as f:
         json.dump({"repo": repo, "count": count, "notes": notes,
@@ -376,16 +398,24 @@ def write_outputs(outdir, rows, summaries, repo, count, notes):
     with open(outdir / "results.csv", "w", encoding="utf-8", newline="") as f:
         fields = ["commit", "tool", "rouge1", "rougeL", "bleu4", "type_match",
                   "len_ratio", "empty", "failed", "latency_wall_ms",
-                  "latency_server_ms", "truncated", "diff_tokens",
+                  "latency_server_ms", "truncated", "diff_tokens", "model",
+                  "critic_verdict", "regenerated",
                   "actual", "generated", "error"]
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
+    header = (f"Repo: {repo} — {count} sampled commits. tinycli vs Locommit, "
+              "same staged diff for both.")
+    if model_label:
+        header += (f" tinycli ran with --model {model_label}; locommit always "
+                   "runs its default Qwen3-0.6B, so this run compares "
+                   "tinycli@<model> vs locommit@0.6B, not same-model.")
+    else:
+        header += " Same model (Qwen3-0.6B-Q8_0) for both."
     lines = [
         f"# Commit benchmark — {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
         "",
-        f"Repo: {repo} — {count} sampled commits. tinycli vs Locommit, "
-        "same staged diff and same model (Qwen3-0.6B-Q8_0) for both.",
+        header,
         "",
         "## Summary",
         "",
@@ -418,6 +448,13 @@ def write_outputs(outdir, rows, summaries, repo, count, notes):
         "one row.",
         "- Latency is wall-clock generation time per commit, excluding "
         "model load (each tool got one unscored warm-up run first).",
+        "- tinycli+critic runs the self-critique experiment (2–3 "
+        "generations per commit), so expect higher latency; compare its "
+        "scores against plain tinycli on the same commits, not against "
+        "locommit's single-generation latency.",
+        "- With --model, tinycli runs a bigger model while locommit stays "
+        "on 0.6B: that run answers 'does a bigger model write better "
+        "messages', not 'which tool is better'.",
         "",
         "## Per-commit results",
         "",
@@ -456,7 +493,7 @@ def tool_version(binary, args):
         return "unknown"
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo", default=DEFAULT_REPO,
                     help="public repo to sample commits from")
@@ -475,13 +512,25 @@ def main(argv=None):
                     help="benchmark tinycli only")
     ap.add_argument("--skip-tinycli", action="store_true",
                     help="benchmark Locommit only")
+    ap.add_argument("--model", default=None,
+                    help="tinycli model spec for this run (HF id, path, or "
+                         "name, e.g. Qwen/Qwen3-1.7B-GGUF/Qwen3-1.7B-Q8_0.gguf). "
+                         "Runs `tinycli init --model <spec>` once first; "
+                         "locommit always uses its default Qwen3-0.6B")
+    ap.add_argument("--critic", action="store_true",
+                    help="also run tinycli with --critic (self-critique "
+                         "experiment) as a third tool, tinycli+critic")
     ap.add_argument("--max-diff-tokens", type=int, default=6000,
                     help="skip commits whose diff exceeds this (default 6000)")
     ap.add_argument("--timeout", type=int, default=300,
                     help="seconds per generation (default 300)")
     ap.add_argument("--self-test", action="store_true",
                     help="run internal checks; no model, no network")
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
 
     if args.self_test:
         return self_test()
@@ -498,6 +547,29 @@ def main(argv=None):
               "Linux: a binary from github.com/veekaybee/locommit-releases",
               file=sys.stderr)
         return 2
+
+    # --model: switch tinycli to the requested model once, before sampling.
+    # This downloads the model if needed and changes the active model;
+    # the user switches back afterwards with `tinycli model use`.
+    model_label = None
+    if args.model and not args.skip_tinycli:
+        print(f"tinycli: switching to model {args.model} "
+              "(downloads it first if needed) …")
+        print("note: this changes tinycli's active model; switch back "
+              "afterwards with `tinycli model use "
+              "Qwen/Qwen3-0.6B-GGUF/Qwen3-0.6B-Q8_0.gguf`")
+        try:
+            subprocess.run([tinycli_bin, "init", "--model", args.model],
+                           check=True, timeout=1800)
+        except subprocess.TimeoutExpired:
+            print(f"tinycli init --model {args.model} timed out",
+                  file=sys.stderr)
+            return 2
+        except subprocess.CalledProcessError as e:
+            print(f"tinycli init --model {args.model} failed "
+                  f"(exit {e.returncode})", file=sys.stderr)
+            return 2
+        model_label = args.model
 
     name = args.repo.rstrip("/").split("/")[-1].removesuffix(".git")
     workdir = (os.path.abspath(args.workdir) if args.workdir else
@@ -520,14 +592,21 @@ def main(argv=None):
     notes = [
         f"tinycli: {tool_version(tinycli_bin, ['--version'])}",
         f"locommit: {tool_version(args.locommit, ['-info']) if not args.skip_locommit else 'skipped'}",
+        f"tinycli model: {model_label or 'default (Qwen3-0.6B-Q8_0)'}",
+        "locommit model: default Qwen3-0.6B (locommit has no model switching)",
         f"sample: {len(commits)} commits from {args.repo}, "
         f"max diff ~{args.max_diff_tokens} tokens, {skipped} skipped",
         "first run per tool is a warm-up (model/server load) and is not scored",
     ]
+    if args.critic:
+        notes.append("tinycli+critic: tinycli with --critic (self-critique experiment)")
     rows = []
     tools = []
     if not args.skip_tinycli:
         tools.append(("tinycli", lambda wd, log: run_tinycli(tinycli_bin, wd, log, args.timeout)))
+    if not args.skip_tinycli and args.critic:
+        tools.append(("tinycli+critic",
+                      lambda wd, log: run_tinycli(tinycli_bin, wd, log, args.timeout, critic=True)))
     if not args.skip_locommit:
         tools.append(("locommit", lambda wd, log: run_locommit(args.locommit, wd, log, args.timeout)))
 
@@ -555,7 +634,7 @@ def main(argv=None):
         run_git(workdir, "checkout", "-q", head_before)
 
     summaries = [summarize(rows, t) for t, _ in tools]
-    write_outputs(outdir, rows, summaries, args.repo, len(commits), notes)
+    write_outputs(outdir, rows, summaries, args.repo, len(commits), notes, model_label)
     print(f"\nresults in {outdir}")
     for s in summaries:
         if s:
@@ -596,6 +675,25 @@ def self_test():
     check("type feat", conventional_type("feat: add thing") == "feat")
     check("type feat(scope)", conventional_type("fix(parser): handle x") == "fix")
     check("type none", conventional_type("Add thing") is None)
+
+    # New flags parse, and the eval-log reader surfaces critic/model fields.
+    parsed = parse_args(["--model", "Qwen/Qwen3-1.7B-GGUF/Qwen3-1.7B-Q8_0.gguf", "--critic"])
+    check("parse --model", parsed.model == "Qwen/Qwen3-1.7B-GGUF/Qwen3-1.7B-Q8_0.gguf")
+    check("parse --critic", parsed.critic is True)
+    defaults = parse_args([])
+    check("parse defaults", defaults.model is None and defaults.critic is False)
+    with tempfile.TemporaryDirectory() as tmp:
+        log = os.path.join(tmp, "eval.jsonl")
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"message": "feat: x", "latency_ms": 123,
+                                "model_file": "Qwen3-1.7B-Q8_0.gguf",
+                                "critic_used": True, "critique_verdict": "flawed",
+                                "regenerated": True}) + "\n")
+        entry = read_eval_log(log)
+        check("eval log carries critic/model fields",
+              entry is not None and entry["critic_verdict"] == "flawed"
+              and entry["regenerated"] is True
+              and entry["model_file"] == "Qwen3-1.7B-Q8_0.gguf")
 
     # Git plumbing on a scratch repo: sample 3 small commits, stage a diff.
     with tempfile.TemporaryDirectory() as tmp:

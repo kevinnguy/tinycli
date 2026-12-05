@@ -61,6 +61,11 @@ enum Command {
         /// task without a terminal.
         #[arg(long)]
         no_confirm: bool,
+        /// After the first generation, ask the model to argue against
+        /// its own message; a FLAWED verdict regenerates it once.
+        /// Tinycli-only experiment, not Locommit parity.
+        #[arg(long)]
+        critic: bool,
         /// Print the processed diff sent to the model.
         #[arg(long)]
         diff: bool,
@@ -148,10 +153,11 @@ fn main() -> ExitCode {
         Command::Commit {
             dry_run,
             no_confirm,
+            critic,
             diff,
             debug,
             reasoning,
-        } => cmd_commit(dry_run, no_confirm, diff, debug, reasoning),
+        } => cmd_commit(dry_run, no_confirm, critic, diff, debug, reasoning),
         Command::Prompt { json } => cmd_prompt(json),
         Command::Grammar {
             file,
@@ -237,6 +243,7 @@ fn cmd_tasks() -> anyhow::Result<ExitCode> {
 fn cmd_commit(
     dry_run: bool,
     no_confirm: bool,
+    critic: bool,
     show_diff: bool,
     debug: bool,
     reasoning: bool,
@@ -249,6 +256,7 @@ fn cmd_commit(
         workdir: std::env::current_dir()?,
         dry_run,
         no_confirm,
+        critic,
         show_diff,
         debug,
         reasoning,
@@ -302,6 +310,7 @@ fn cmd_grammar(file: Option<PathBuf>, diff: bool, _in_place: bool) -> anyhow::Re
         workdir: std::env::current_dir()?,
         dry_run: false,
         no_confirm: false,
+        critic: false,
         show_diff: diff,
         debug: false,
         reasoning: false,
@@ -365,7 +374,7 @@ fn generate_with_reasoning(
 /// impl does at each step.
 fn run_task(task: &dyn task::Task, input: task::TaskInput) -> anyhow::Result<ExitCode> {
     let start = std::time::Instant::now();
-    let prepared = match task.prepare(&input) {
+    let mut prepared = match task.prepare(&input) {
         Ok(p) => p,
         Err(task::TaskError::NoInput(msg)) => {
             // Not a failure: e.g. no staged changes. Report and exit 0.
@@ -401,11 +410,78 @@ fn run_task(task: &dyn task::Task, input: task::TaskInput) -> anyhow::Result<Exi
             generate_with_reasoning(&socket, &prepared, input.reasoning)?
         }
     };
+    // Optional critic pass (--critic, tinycli-only experiment): the model
+    // argues against its own message before the user sees it. A FLAWED
+    // verdict regenerates the message exactly once, with the objection
+    // as context. A missing/unparseable verdict counts as FINE, and a
+    // failed critic generation never blocks the turn.
+    let mut output = task.parse(&raw);
+    let critic_used = input.critic && task.critic_system().is_some();
+    let mut critique_verdict = "none";
+    let mut regenerated = false;
+    if critic_used {
+        let critic_system = task.critic_system().expect("checked above");
+        let critic_prepared = task::Prepared {
+            system: Some(critic_system.to_string()),
+            prompt: format!(
+                "Staged diff:\n{}\n\nProposed commit message:\n{}",
+                prepared.prompt, output
+            ),
+            params: prepared.params,
+            meta: serde_json::json!({}),
+            truncated: false,
+            debug_text: None,
+            prompt_template: "critic.md",
+        };
+        match generate_with_reasoning(&socket, &critic_prepared, input.reasoning) {
+            Ok(raw_critic) => {
+                let (_, critic_text) = task::split_thinking(&raw_critic);
+                let (verdict, objection) = task::parse_critique_verdict(critic_text);
+                match verdict {
+                    task::CritiqueVerdict::Flawed => {
+                        critique_verdict = "flawed";
+                        let regen_prepared = task::Prepared {
+                            system: prepared.system.clone(),
+                            prompt: format!(
+                                "{}\n\nA reviewer objected: {}. Write a better message addressing it.",
+                                prepared.prompt, objection
+                            ),
+                            params: prepared.params,
+                            meta: serde_json::json!({}),
+                            truncated: false,
+                            debug_text: None,
+                            prompt_template: prepared.prompt_template,
+                        };
+                        if let Ok(raw_regen) =
+                            generate_with_reasoning(&socket, &regen_prepared, input.reasoning)
+                        {
+                            output = task.parse(&raw_regen);
+                            regenerated = true;
+                        }
+                    }
+                    task::CritiqueVerdict::Fine => critique_verdict = "fine",
+                }
+            }
+            Err(e) => {
+                eprintln!("tinycli: critic pass failed ({e:#}); keeping the original message");
+            }
+        }
+    }
+    if let serde_json::Value::Object(meta) = &mut prepared.meta {
+        meta.insert("critic_used".to_string(), serde_json::json!(critic_used));
+        meta.insert(
+            "critique_verdict".to_string(),
+            serde_json::json!(critique_verdict),
+        );
+        meta.insert("regenerated".to_string(), serde_json::json!(regenerated));
+    }
+    // Turn latency covers the first generation plus the critic pass and
+    // any regeneration; the confirm loop's own regenerations are the
+    // user's doing and are not counted.
     let latency_ms = start.elapsed().as_millis() as u64;
 
     // Confirm / edit / regenerate / cancel loop. Skipped entirely with
     // --no-confirm: the proposal is printed (dry run) without a prompt.
-    let mut output = task.parse(&raw);
     let mut accepted = false;
     let mut edit = false;
     if !input.no_confirm {

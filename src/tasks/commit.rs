@@ -15,6 +15,11 @@ use crate::task::{GenParams, Prepared, Task, TaskError, TaskInput};
 /// from a staged diff.
 pub const PROMPT_TEMPLATE: &str = include_str!("../../prompts/commit.md");
 
+/// The critic template: the model argues against the message it just
+/// wrote. Written fresh, same as the commit template. Only used with
+/// `--critic`; see `Task::critic_system`.
+pub const CRITIC_TEMPLATE: &str = include_str!("../../prompts/critic.md");
+
 pub struct CommitTask;
 
 impl Task for CommitTask {
@@ -87,6 +92,10 @@ impl Task for CommitTask {
         // itself is shown by the CLI when `--reasoning` is set.
         let (_, rest) = crate::task::split_thinking(raw);
         rest.trim().to_string()
+    }
+
+    fn critic_system(&self) -> Option<&'static str> {
+        Some(CRITIC_TEMPLATE)
     }
 
     fn confirm_label(&self) -> &str {
