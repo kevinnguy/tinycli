@@ -29,17 +29,35 @@ are noisy. Trust the means over the whole sample, not any one row. Empty
 generations (the model sometimes spends its whole token budget thinking
 and emits nothing) count as failures with a score of 0.
 
-## Running it
+## Prerequisite setup
 
-Prerequisites:
+Install Locommit before running the benchmark — the harness checks for
+it up front and stops with install instructions if it isn't on PATH.
+
+macOS (Homebrew):
+
+```sh
+brew install veekaybee/tap/locommit
+```
+
+Linux: download a binary from
+[veekaybee/locommit-releases](https://github.com/veekaybee/locommit-releases)
+and put it on PATH.
+
+Check it's there:
+
+```sh
+locommit -info
+```
+
+Other prerequisites:
 
 - tinycli built: `just build` (or `cargo build --release`)
-- `locommit` on PATH — macOS: `brew install veekaybee/tap/locommit`;
-  Linux: a binary from
-  [veekaybee/locommit-releases](https://github.com/veekaybee/locommit-releases)
 - git, Python 3.8+ (stdlib only, no dependencies)
 - Both tools download/cache the ~639 MB model on first run; after that
   the model stays cached and later runs are faster
+
+## Running it
 
 ```sh
 just bench                                  # ripgrep, 20 commits
